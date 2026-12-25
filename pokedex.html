@@ -34,6 +34,9 @@ header{position:sticky;top:0;z-index:2;padding-top:calc(14px + env(safe-area-ins
 #menu{margin:0 0 0 auto;height:100%;max-height:100%;width:min(320px,85vw);border:0;border-radius:16px 0 0 16px}
 #menu summary{padding:14px 0;font-weight:700}
 #menu form button{width:100%}
+.forms{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:8px 0}
+.forms button{text-transform:capitalize}
+.forms [aria-pressed=true]{background:var(--red);color:#fff}
 ::backdrop{background:#0008}
 dialog{width:min(440px,94vw);border:2px solid var(--red);border-radius:14px;background:var(--card);color:var(--ink)}
 dialog img{display:block;margin:auto;width:200px;max-width:100%}
@@ -103,23 +106,55 @@ $("search").oninput = e => {
   show(all.filter(p => p.name.includes(q) || String(p.id) === q));
 };
 
-// 2. Show one Pokémon's data
-async function details(id){
+// 2. Show one Pokémon's data, including its forms
+const label = (name, base) => name.replace(base,"").replace(/-/g," ").trim().replace("gmax","gigantamax") || "normal";
+let request = 0;
+async function details(id, want){
+  const mine = ++request;
   $("info").textContent = "Loading…";
   if(!$("dlg").open) $("dlg").showModal();
   try{
-    const [p, s] = await Promise.all(["pokemon","pokemon-species"].map(
-      t => fetch(`${API}/${t}/${id}`).then(r => r.json())));
+    const s = await (await fetch(`${API}/pokemon-species/${id}`)).json();
+    const forms = s.varieties;
     const about = s.flavor_text_entries.find(f => f.language.name === "en");
-    $("info").innerHTML = `
-      <img src="${p.sprites.other["official-artwork"].front_default || IMG+id+".png"}" alt="">
-      <h2>#${id} ${s.name}</h2>
-      <p><b>Type:</b> ${p.types.map(t => t.type.name).join(", ")}<br>
-      <b>Height:</b> ${p.height/10} m<br><b>Weight:</b> ${p.weight/10} kg<br>
-      <b>Abilities:</b> ${p.abilities.map(a => a.ability.name).join(", ")}</p>
-      <p>${about ? about.flavor_text.replace(/\s/g," ") : ""}</p>
-      ${p.stats.map(x => `<div class="stat">${x.stat.name.replace("-"," ")}<b>${x.base_stat}</b><i style="width:${x.base_stat/2.55}%"></i></div>`).join("")}`;
-  }catch(e){ $("info").textContent = "Couldn't load this Pokémon. Try again."; }
+    let shiny = false, female = false, look = null, p;
+    function draw(){
+      const art = p.sprites.other["official-artwork"];
+      const hasFemale = !look && p.sprites.front_female;
+      const sp = look || p.sprites;
+      const pic = female && hasFemale ? (shiny ? sp.front_shiny_female : sp.front_female)
+        : look ? (shiny ? sp.front_shiny : sp.front_default)
+        : shiny ? art.front_shiny || sp.front_shiny : art.front_default || sp.front_default;
+      $("info").innerHTML = `
+        <h2>#${id} ${s.name}</h2>
+        <div class="forms">${forms.map((f,i) => `<button data-i="${i}" aria-pressed="${f.pokemon.name === p.name}">${label(f.is_default ? s.name : f.pokemon.name, s.name)}</button>`).join("")}</div>
+        ${pic ? `<img src="${pic}" alt="">` : "<p>No picture available for this one yet.</p>"}
+        <div class="forms"><button id="shiny" aria-pressed="${shiny}">✨ Shiny</button>${hasFemale ? `<button id="female" aria-pressed="${female}">♀ Female</button>` : ""}</div>
+        ${p.forms.length > 1 ? `<div class="forms">${p.forms.map((f,i) => `<button data-look="${i}">${f.name.replace(s.name + "-","").replace(/-/g," ")}</button>`).join("")}</div>` : ""}
+        <p><b>Type:</b> ${p.types.map(t => t.type.name).join(", ")}<br>
+        <b>Height:</b> ${p.height/10} m<br><b>Weight:</b> ${p.weight/10} kg<br>
+        <b>Abilities:</b> ${p.abilities.map(a => a.ability.name).join(", ") || "not listed"}</p>
+        <p>${about ? about.flavor_text.replace(/\s/g," ") : ""}</p>
+        ${p.stats.map(x => `<div class="stat">${x.stat.name.replace("-"," ")}<b>${x.base_stat}</b><i style="width:${x.base_stat/2.55}%"></i></div>`).join("")}`;
+      $("shiny").onclick = () => { shiny = !shiny; draw(); };
+      if($("female")) $("female").onclick = () => { female = !female; draw(); };
+      $("info").querySelectorAll("[data-look]").forEach(b => b.onclick = async () => {
+        try{
+          const f = await (await fetch(p.forms[b.dataset.look].url)).json();
+          if(mine !== request) return;
+          look = f.sprites; draw();
+        }catch(e){ say("Couldn't load that style."); }
+      });
+      $("info").querySelectorAll("[data-i]").forEach(b => b.onclick = () => load(forms[b.dataset.i]));
+    }
+    async function load(f){
+      const next = await (await fetch(f.pokemon.url)).json();
+      if(mine !== request) return;
+      p = next; look = null; female = false; draw();
+    }
+    const match = want && want !== "normal" && forms.find(f => !f.is_default && f.pokemon.name.includes("-" + want));
+    await load(match || forms.find(f => f.is_default));
+  }catch(e){ if(mine === request) $("info").textContent = "Couldn't load this Pokémon. Close and try again."; }
 }
 
 // 3. Full-screen camera
@@ -173,7 +208,7 @@ async function scan(source, w, h){
   if(!key){ $("settings").open = true; $("menu").showModal(); return say("Add your API key in the menu, then scan again."); }
   say("Scanning…");
   const body = JSON.stringify({contents:[{parts:[
-    {text:"Which Pokémon is in this image? Reply with only its English species name. If there is no Pokémon, reply NONE."},
+    {text:"Which Pokémon is in this image? Reply only as name|form. name is the English species name. form is one of: normal, mega, mega-x, mega-y, alola, galar, hisui, paldea, gmax, or another form name such as unbound. If there is no Pokémon, reply NONE."},
     {inline_data:{mime_type:"image/jpeg", data:url.split(",")[1]}}
   ]}]});
   try{
@@ -186,10 +221,11 @@ async function scan(source, w, h){
     }
     if(!res.ok) return say("Scan failed: " + (data.error?.message || res.status));
     const answer = data.candidates[0].content.parts.map(p => p.text || "").join("").trim();
-    const found = all.find(p => clean(p.name) === clean(answer));
+    const [name, form] = answer.split("|");
+    const found = all.find(p => clean(p.name) === clean(name));
     if(!found) return say("No match. Try a clearer, closer photo.");
     say("It looks like " + found.name + "!");
-    details(found.id);
+    details(found.id, (form || "").trim().toLowerCase());
   }catch(e){ say("Scan failed. Check your internet and try again."); }
 }
 
