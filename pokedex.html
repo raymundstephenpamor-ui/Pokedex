@@ -37,6 +37,12 @@ header{position:sticky;top:0;z-index:2;padding-top:calc(14px + env(safe-area-ins
 .forms{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:8px 0}
 .forms button{text-transform:capitalize}
 .forms [aria-pressed=true]{background:var(--red);color:#fff}
+#dlg{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:100%;max-height:100%;border:0;border-radius:0;background:var(--bg);text-align:center}
+#dlg .stat{text-align:left}
+.swipe{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}
+.swipe figure{flex:0 0 100%;margin:0;scroll-snap-align:center;scroll-snap-stop:always}
+.swipe img{width:min(300px,80%)}
+.hint{font-size:.85rem;opacity:.7}
 ::backdrop{background:#0008}
 dialog{width:min(440px,94vw);border:2px solid var(--red);border-radius:14px;background:var(--card);color:var(--ink)}
 dialog img{display:block;margin:auto;width:200px;max-width:100%}
@@ -72,7 +78,7 @@ h2{text-transform:capitalize;margin:4px 0}
   <input type="search" id="search" placeholder="Search by name or number">
   <div id="grid">Loading Pokémon…</div>
 </main>
-<dialog id="dlg"><div id="info"></div><form method="dialog"><button>Close</button></form></dialog>
+<dialog id="dlg"><form method="dialog"><button>← Back</button></form><div id="info"></div></dialog>
 
 <script>
 const API = "https://pokeapi.co/api/v2";
@@ -112,32 +118,33 @@ let request = 0;
 async function details(id, want){
   const mine = ++request;
   $("info").textContent = "Loading…";
-  if(!$("dlg").open) $("dlg").showModal();
+  if(!$("dlg").open){ history.pushState({detail:true}, ""); $("dlg").showModal(); }
+  $("dlg").scrollTop = 0;
   try{
     const s = await (await fetch(`${API}/pokemon-species/${id}`)).json();
     const forms = s.varieties;
     const about = s.flavor_text_entries.find(f => f.language.name === "en");
-    let shiny = false, female = false, look = null, p;
+    let female = false, look = null, p;
     function draw(){
       const art = p.sprites.other["official-artwork"];
       const hasFemale = !look && p.sprites.front_female;
       const sp = look || p.sprites;
-      const pic = female && hasFemale ? (shiny ? sp.front_shiny_female : sp.front_female)
+      const art_ = shiny => female && hasFemale ? (shiny ? sp.front_shiny_female : sp.front_female)
         : look ? (shiny ? sp.front_shiny : sp.front_default)
         : shiny ? art.front_shiny || sp.front_shiny : art.front_default || sp.front_default;
+      const slides = [["Normal", art_(false)], ["✨ Shiny", art_(true)]].filter(x => x[1]);
       $("info").innerHTML = `
         <h2>#${id} ${s.name}</h2>
         <div class="forms">${forms.map((f,i) => `<button data-i="${i}" aria-pressed="${f.pokemon.name === p.name}">${label(f.is_default ? s.name : f.pokemon.name, s.name)}</button>`).join("")}</div>
-        ${pic ? `<img src="${pic}" alt="">` : "<p>No picture available for this one yet.</p>"}
-        <div class="forms"><button id="shiny" aria-pressed="${shiny}">✨ Shiny</button>${hasFemale ? `<button id="female" aria-pressed="${female}">♀ Female</button>` : ""}</div>
+        ${slides.length ? `<div class="swipe">${slides.map(([t,u]) => `<figure><img src="${u}" alt="${t} ${s.name}"><figcaption>${t}</figcaption></figure>`).join("")}</div>${slides.length > 1 ? `<p class="hint">Swipe the picture ↔</p>` : ""}` : "<p>No picture available for this one yet.</p>"}
+        <div class="forms">${hasFemale ? `<button id="female" aria-pressed="${female}">♀ Female</button>` : ""}</div>
         ${p.forms.length > 1 ? `<div class="forms">${p.forms.map((f,i) => `<button data-look="${i}">${f.name.replace(s.name + "-","").replace(/-/g," ")}</button>`).join("")}</div>` : ""}
         <p><b>Type:</b> ${p.types.map(t => t.type.name).join(", ")}<br>
         <b>Height:</b> ${p.height/10} m<br><b>Weight:</b> ${p.weight/10} kg<br>
         <b>Abilities:</b> ${p.abilities.map(a => a.ability.name).join(", ") || "not listed"}</p>
         <p>${about ? about.flavor_text.replace(/\s/g," ") : ""}</p>
         ${p.stats.map(x => `<div class="stat">${x.stat.name.replace("-"," ")}<b>${x.base_stat}</b><i style="width:${x.base_stat/2.55}%"></i></div>`).join("")}`;
-      $("shiny").onclick = () => { shiny = !shiny; draw(); };
-      if($("female")) $("female").onclick = () => { female = !female; draw(); };
+            if($("female")) $("female").onclick = () => { female = !female; draw(); };
       $("info").querySelectorAll("[data-look]").forEach(b => b.onclick = async () => {
         try{
           const f = await (await fetch(p.forms[b.dataset.look].url)).json();
@@ -156,6 +163,10 @@ async function details(id, want){
     await load(match || forms.find(f => f.is_default));
   }catch(e){ if(mine === request) $("info").textContent = "Couldn't load this Pokémon. Close and try again."; }
 }
+
+// The phone's back button closes the Pokémon page
+$("dlg").onclose = () => { if(history.state?.detail) history.back(); };
+window.onpopstate = () => { if($("dlg").open) $("dlg").close(); };
 
 // 3. Full-screen camera
 let wanted = false;
